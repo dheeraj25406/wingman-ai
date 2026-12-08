@@ -1,0 +1,39 @@
+FROM node:20-alpine AS frontend-builder
+
+WORKDIR /frontend
+COPY frontend/package*.json ./
+RUN npm ci
+COPY frontend/ .
+RUN npm run build
+
+FROM python:3.11-slim
+
+WORKDIR /app
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    nginx \
+    curl \
+    libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.prod.txt .
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir -r requirements.prod.txt
+
+COPY . .
+COPY --from=frontend-builder /frontend/dist /app/frontend_dist
+
+RUN chmod +x /app/scripts/render_start.sh && \
+    useradd -m -u 1000 appuser && \
+    mkdir -p /app/data /app/ml/artifacts /var/log/nginx /var/lib/nginx /tmp/nginx_client_body /tmp/nginx_proxy /tmp/nginx_fastcgi /tmp/nginx_uwsgi /tmp/nginx_scgi && \
+    chown -R appuser:appuser /app /var/log/nginx /var/lib/nginx /tmp/nginx_*
+
+USER appuser
+
+EXPOSE 10000
+
+CMD ["/app/scripts/render_start.sh"]
