@@ -1,10 +1,3 @@
-databases:
-  - name: wingman-postgres
-    plan: free
-    databaseName: wingman
-    user: wingman
-    region: oregon
-
 services:
   - type: web
     name: wingman-ai
@@ -12,7 +5,7 @@ services:
     dockerfilePath: ./Dockerfile.render
     dockerContext: .
     plan: free
-    region: oregon
+    region: singapore
     healthCheckPath: /api/health/ready
     envVars:
       - key: ENVIRONMENT
@@ -31,7 +24,7 @@ services:
         generateValue: true
       - key: GEMINI_API_KEY
         sync: false
+      # Optional: attach an external PostgreSQL URL (e.g., Neon/Supabase/Render Postgres).
+      # When omitted on single-container free plans, embedded PostgreSQL 15 starts on 127.0.0.1:5432.
       - key: DATABASE_URL
-        fromDatabase:
-          name: wingman-postgres
-          property: connectionString
+        sync: false

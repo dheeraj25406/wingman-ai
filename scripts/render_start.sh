@@ -3,6 +3,42 @@ set -e
 
 PORT="${PORT:-10000}"
 BACKEND_PORT="8000"
+PG_STARTED=0
+PG_BIN=""
+
+cleanup() {
+    echo "[render_start] Shutting down..."
+    if [ -n "${BACKEND_PID:-}" ]; then
+        kill -TERM "${BACKEND_PID}" 2>/dev/null || true
+        wait "${BACKEND_PID}" 2>/dev/null || true
+    fi
+    if [ "${PG_STARTED}" = "1" ] && [ -n "${PG_BIN}" ]; then
+        "${PG_BIN}/pg_ctl" -D /app/data/pgdata -m fast stop >/dev/null 2>&1 || true
+    fi
+}
+trap cleanup INT TERM
+
+if [ -z "${DATABASE_URL:-}" ]; then
+    echo "[render_start] No external DATABASE_URL supplied; starting embedded PostgreSQL..."
+    PG_BIN="$(echo /usr/lib/postgresql/*/bin | awk '{print $1}')"
+    PG_PASS="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-32)"
+    printf '%s' "${PG_PASS}" > /tmp/.pgpass_init
+    chmod 600 /tmp/.pgpass_init
+
+    rm -rf /app/data/pgdata
+    mkdir -p /app/data/pgdata
+    "${PG_BIN}/initdb" -D /app/data/pgdata --username=wingman --pwfile=/tmp/.pgpass_init --auth=scram-sha-256 --encoding=UTF8 --locale=C >/dev/null
+    rm -f /tmp/.pgpass_init
+
+    "${PG_BIN}/pg_ctl" -D /app/data/pgdata -l /tmp/postgres.log \
+        -o "-h 127.0.0.1 -p 5432 -k /tmp -c shared_buffers=32MB -c max_connections=25 -c work_mem=2MB -c maintenance_work_mem=16MB" \
+        start >/dev/null
+
+    PG_STARTED=1
+    PGPASSWORD="${PG_PASS}" "${PG_BIN}/createdb" -h 127.0.0.1 -p 5432 -U wingman wingman
+    export DATABASE_URL="postgresql+asyncpg://wingman:${PG_PASS}@127.0.0.1:5432/wingman"
+    echo "[render_start] Embedded PostgreSQL ready."
+fi
 
 echo "[render_start] Running database migrations..."
 alembic upgrade head
@@ -58,13 +94,6 @@ EOF
 echo "[render_start] Starting FastAPI backend on 127.0.0.1:${BACKEND_PORT}..."
 uvicorn backend.app.main:app --host 127.0.0.1 --port "${BACKEND_PORT}" &
 BACKEND_PID=$!
-
-cleanup() {
-    echo "[render_start] Shutting down..."
-    kill -TERM "${BACKEND_PID}" 2>/dev/null || true
-    wait "${BACKEND_PID}" 2>/dev/null || true
-}
-trap cleanup INT TERM
 
 echo "[render_start] Waiting for backend readiness..."
 i=0
